@@ -1,0 +1,63 @@
+from fastapi import FastAPI, UploadFile, Form
+from fastapi.responses import FileResponse, JSONResponse
+from transformers import pipeline
+from gtts import gTTS
+import tempfile
+import uvicorn
+
+app = FastAPI(title="Echoverse Backend", description="AI-powered audiobook backend", version="1.0")
+
+# Load summarization model once (for performance)
+summarizer = pipeline("summarization", model="facebook/bart-large-cnn")
+
+@app.post("/process-text/")
+async def process_text(text: str = Form(...)):
+    """
+    Accept raw text, summarize it, and return audio file + summary.
+    """
+    if not text.strip():
+        return JSONResponse(content={"error": "Empty text input"}, status_code=400)
+
+    # Summarize
+    summary = summarizer(text, max_length=120, min_length=40, do_sample=False)[0]['summary_text']
+
+    # Convert to speech
+    tts = gTTS(text=summary, lang="en")
+    audio_path = tempfile.mktemp(suffix=".mp3")
+    tts.save(audio_path)
+
+    return {"summary": summary, "audio_file": audio_path}
+
+
+@app.post("/upload-file/")
+async def upload_file(file: UploadFile):
+    """
+    Accept a .txt file, summarize it, and return audio + summary.
+    """
+    if not file.filename.endswith(".txt"):
+        return JSONResponse(content={"error": "Only .txt files supported"}, status_code=400)
+
+    content = await file.read()
+    text = content.decode("utf-8")
+
+    # Summarize
+    summary = summarizer(text, max_length=120, min_length=40, do_sample=False)[0]['summary_text']
+
+    # Convert to speech
+    tts = gTTS(text=summary, lang="en")
+    audio_path = tempfile.mktemp(suffix=".mp3")
+    tts.save(audio_path)
+
+    return {"summary": summary, "audio_file": audio_path}
+
+
+@app.get("/download-audio/")
+async def download_audio(path: str):
+    """
+    Download generated audio by file path.
+    """
+    return FileResponse(path, media_type="audio/mpeg", filename="audiobook_summary.mp3")
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000)
